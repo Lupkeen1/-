@@ -12,6 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Склад">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
+<script>try{if(localStorage.getItem("sklad-pin"))document.documentElement.className="locked"}catch(e){}</script>
 <style>
 :root{--bg:#eef0ec;--card:#fff;--ink:#1b2a22;--mute:#66736b;--line:#d9ded8;--in:#1f7a4d;--out:#b8431f;--acc:#1b2a22;--accink:#fff;--soft:#e4e8e2;
 box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
@@ -60,6 +61,15 @@ tr.low td{background:rgba(184,67,31,.12)}
 textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,Consolas,monospace;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);color:var(--ink);resize:vertical}
 .btns{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0}
 .msg{font-size:14px;min-height:20px;margin:6px 0 0;color:var(--mute)}
+#lock{display:none;position:fixed;inset:0;z-index:50;background:var(--bg);flex-direction:column;align-items:center;justify-content:center;padding:24px;text-align:center}
+#lock.show,html.locked #lock{display:flex}
+html.locked main{display:none}
+#lock .box{width:100%;max-width:320px}
+#lock h1{margin:0 0 6px}
+#lock p{color:var(--mute);font-size:14px;margin:0}
+#lock p.err{color:var(--out)}
+#lock input{text-align:center;font-size:22px;letter-spacing:.3em;margin-top:10px}
+#lock button{width:100%;margin-top:10px}
 </style>
 </head>
 <body>
@@ -101,12 +111,27 @@ textarea{width:100%;min-height:90px;font:13px/1.4 ui-monospace,Consolas,monospac
 
 <section class="card">
 <h2>Отчёт и копия данных</h2>
-<div class="btns"><button id="brep">Отчёт за месяц</button><button id="bbak">Копия данных</button></div>
+<button class="main" id="bpdf">PDF с остатками за месяц</button>
+<div class="btns"><button id="brep">Отчёт текстом</button><button id="bbak">Копия данных</button></div>
 <textarea id="ta" aria-label="Текст отчёта или копии данных" placeholder="Здесь появится отчёт или копия. Чтобы восстановить данные, вставьте сюда копию."></textarea>
 <button class="main" id="brest" style="margin-top:8px">Восстановить из копии</button>
 <p class="msg" id="msg" role="status"></p>
 </section>
+<section class="card">
+<h2>Защита PIN-кодом</h2>
+<p class="hint" id="pinst"></p>
+<div class="btns"><button id="pinA"></button><button id="pinB">Выключить PIN</button></div>
+</section>
 </main>
+<div id="lock" role="dialog" aria-modal="true" aria-labelledby="lt"><div class="box">
+<h1 id="lt">Склад пачек</h1><p id="ls">Введите PIN-код</p>
+<input id="pin" type="password" inputmode="numeric" maxlength="6" autocomplete="off" aria-label="PIN-код">
+<div id="pin2w" style="display:none"><input id="pin2" type="password" inputmode="numeric" maxlength="6" autocomplete="off" placeholder="Повторите" aria-label="Повторите PIN-код"></div>
+<p class="err" id="pinmsg" role="alert"></p>
+<button class="main" id="pinok">Войти</button>
+<button id="pincancel" style="display:none">Отмена</button>
+<button id="pinforgot">Забыли PIN?</button>
+</div></div>
 <script>
 var KEY="sklad-v1",S={products:[],ops:[]},type="in",cur=new Date();cur.setDate(1);
 try{var raw=localStorage.getItem(KEY);if(raw)S=JSON.parse(raw)}catch(e){}
@@ -208,7 +233,125 @@ $("brest").onclick=function(){
  if(!b.dataset.sure){b.dataset.sure="1";b.textContent="Заменить все данные? Нажмите ещё раз";return}
  S={products:d.products,ops:d.ops};save();b.dataset.sure="";b.textContent="Восстановить из копии";$("ta").value="";msg("Данные восстановлены.");render();
 };
-render();
+/* ---------- PDF ---------- */
+function drawPages(){
+ var mk=mkey(),start=mk+"-00",W=1240,H=1754,M=80,pages=[],cv,c,y,RT=[650,800,950,1160];
+ var F="system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif";
+ var R=S.products.map(function(p){var b=bal(p.id,start),i=0,o=0;S.ops.forEach(function(x){if(x.pid===p.id&&x.date.slice(0,7)===mk){if(x.type==="in")i+=x.qty;else o+=x.qty}});var e=b+i-o;return{n:p.name,b:b,i:i,o:o,e:e,low:p.min>0&&e<p.min}});
+ var T=R.reduce(function(a,r){a.b+=r.b;a.i+=r.i;a.o+=r.o;a.e+=r.e;return a},{b:0,i:0,o:0,e:0});
+ function np(){cv=document.createElement("canvas");cv.width=W;cv.height=H;c=cv.getContext("2d");c.fillStyle="#fff";c.fillRect(0,0,W,H);pages.push(cv);y=M+40}
+ function tx(t,x,yy,f,col,al){c.font=f;c.fillStyle=col;c.textAlign=al||"left";c.fillText(t,x,yy)}
+ function fit(t,w){c.font="30px "+F;while(c.measureText(t).width>w&&t.length>1)t=t.slice(0,-1);return t}
+ function th(){["Начало","Приход","Списано","Остаток"].forEach(function(h,k){tx(h,RT[k],y,"bold 26px "+F,"#66736b","right")});tx("Марка",M,y,"bold 26px "+F,"#66736b");c.fillStyle="#d9ded8";c.fillRect(M,y+18,W-2*M,3);y+=70}
+ np();
+ tx("Остатки склада",M,M+70,"bold 60px "+F,"#1b2a22");
+ tx("Период: "+$("mt").textContent+"   ·   Сформировано: "+new Date().toLocaleDateString("ru-RU"),M,M+125,"28px "+F,"#66736b");
+ y=M+230;th();
+ if(!R.length)tx("Марки не добавлены.",M,y,"30px "+F,"#66736b");
+ R.forEach(function(r){
+  if(y>H-M-140){np();th()}
+  if(r.low){c.fillStyle="#f7e3dc";c.fillRect(M-10,y-40,W-2*M+20,58)}
+  tx(fit(r.n,430)+(r.low?" (мало)":""),M,y,"30px "+F,r.low?"#b8431f":"#1b2a22");
+  tx(String(r.b),RT[0],y,"30px "+F,"#1b2a22","right");
+  tx("+"+r.i,RT[1],y,"30px "+F,"#1f7a4d","right");
+  tx("−"+r.o,RT[2],y,"30px "+F,"#b8431f","right");
+  tx(String(r.e),RT[3],y,"bold 32px "+F,"#1b2a22","right");
+  y+=62;
+ });
+ if(R.length){
+  if(y>H-M-140){np()}
+  c.fillStyle="#1b2a22";c.fillRect(M,y-34,W-2*M,3);y+=14;
+  tx("Итого",M,y,"bold 30px "+F,"#1b2a22");
+  tx(String(T.b),RT[0],y,"bold 30px "+F,"#1b2a22","right");
+  tx("+"+T.i,RT[1],y,"bold 30px "+F,"#1f7a4d","right");
+  tx("−"+T.o,RT[2],y,"bold 30px "+F,"#b8431f","right");
+  tx(String(T.e),RT[3],y,"bold 32px "+F,"#1b2a22","right");
+ }
+ pages.forEach(function(pg,i){c=pg.getContext("2d");tx("Стр. "+(i+1)+" из "+pages.length,W-M,H-50,"24px "+F,"#66736b","right")});
+ return pages.map(function(pg){var bin=atob(pg.toDataURL("image/jpeg",0.92).split(",")[1]),u=new Uint8Array(bin.length);for(var k=0;k<bin.length;k++)u[k]=bin.charCodeAt(k);return{w:W,h:H,jpeg:u}});
+}
+function makePdf(pages){
+ var enc=new TextEncoder(),parts=[],len=0,offs=[],n=pages.length,total=2+n*3;
+ function add(x){var b=typeof x==="string"?enc.encode(x):x;parts.push(b);len+=b.length}
+ function obj(id,body){offs[id]=len;add(id+" 0 obj\n"+body+"\nendobj\n")}
+ add("%PDF-1.4\n");
+ obj(1,"<< /Type /Catalog /Pages 2 0 R >>");
+ obj(2,"<< /Type /Pages /Kids ["+pages.map(function(_,i){return(3+3*i)+" 0 R"}).join(" ")+"] /Count "+n+" >>");
+ pages.forEach(function(p,i){
+  var pid=3+3*i,iid=4+3*i,cid=5+3*i,cs="q 595 0 0 842 0 0 cm /Im0 Do Q";
+  obj(pid,"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /XObject << /Im0 "+iid+" 0 R >> >> /Contents "+cid+" 0 R >>");
+  offs[iid]=len;add(iid+" 0 obj\n<< /Type /XObject /Subtype /Image /Width "+p.w+" /Height "+p.h+" /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length "+p.jpeg.length+" >>\nstream\n");add(p.jpeg);add("\nendstream\nendobj\n");
+  obj(cid,"<< /Length "+cs.length+" >>\nstream\n"+cs+"\nendstream");
+ });
+ var xr=len;add("xref\n0 "+(total+1)+"\n0000000000 65535 f \n");
+ for(var i=1;i<=total;i++)add(String(offs[i]).padStart(10,"0")+" 00000 n \n");
+ add("trailer\n<< /Size "+(total+1)+" /Root 1 0 R >>\nstartxref\n"+xr+"\n%%EOF");
+ return new Blob(parts,{type:"application/pdf"});
+}
+function dl(blob,name){var u=URL.createObjectURL(blob),a=document.createElement("a");a.href=u;a.download=name;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},60000);msg("PDF создан: "+name+". Если файл не скачался, откройте приложение в браузере.")}
+$("bpdf").onclick=function(){
+ try{
+  var blob=makePdf(drawPages()),name="ostatki-"+mkey()+".pdf",file=new File([blob],name,{type:"application/pdf"});
+  if(navigator.canShare&&navigator.canShare({files:[file]})){navigator.share({files:[file],title:"Остатки склада"}).then(function(){msg("Готово.")},function(e){if(!e||e.name!=="AbortError")dl(blob,name)})}
+  else dl(blob,name);
+ }catch(e){msg("Не удалось создать PDF.")}
+};
+/* ---------- PIN ---------- */
+var PK="sklad-pin",FK="sklad-pin-fail",lockMode="",lockCb=null,hiddenAt=0;
+function getPin(){try{return JSON.parse(localStorage.getItem(PK))}catch(e){return null}}
+function getFail(){try{return JSON.parse(localStorage.getItem(FK))||{fails:0,until:0}}catch(e){return{fails:0,until:0}}}
+function setFail(f){try{localStorage.setItem(FK,JSON.stringify(f))}catch(e){}}
+function hex(b){return Array.prototype.map.call(new Uint8Array(b),function(x){return x.toString(16).padStart(2,"0")}).join("")}
+function hashPin(salt,pin){return crypto.subtle.digest("SHA-256",new TextEncoder().encode(salt+":"+pin)).then(hex)}
+function lm(t){$("pinmsg").textContent=t}
+function resetForgot(){var f=$("pinforgot");f.dataset.sure="";f.textContent="Забыли PIN?"}
+function showLock(mode,cb){
+ lockMode=mode;lockCb=cb||null;$("pin").value="";$("pin2").value="";lm("");
+ var su=mode==="setup";
+ $("lt").textContent=su?"Новый PIN-код":mode==="verify"?"Подтвердите PIN":"Склад пачек";
+ $("ls").textContent=su?"4–6 цифр. Запомните его: восстановить PIN нельзя.":"Введите PIN-код";
+ $("pin2w").style.display=su?"block":"none";$("pinok").textContent=su?"Сохранить":"Войти";
+ $("pincancel").style.display=mode==="unlock"?"none":"block";$("pinforgot").style.display=mode==="unlock"?"block":"none";
+ resetForgot();$("lock").classList.add("show");setTimeout(function(){$("pin").focus()},50);
+}
+function hideLock(){$("lock").classList.remove("show");document.documentElement.classList.remove("locked")}
+function renderPin(){
+ var has=!!getPin();
+ $("pinst").textContent=has?"PIN-код включён. Он запрашивается при запуске и после перерыва больше минуты.":"PIN-код не задан: любой, кто возьмёт телефон, сможет открыть приложение.";
+ $("pinA").textContent=has?"Сменить PIN":"Включить PIN";$("pinB").style.display=has?"block":"none";
+}
+$("pinA").onclick=function(){if(getPin())showLock("verify",function(){showLock("setup")});else showLock("setup")};
+$("pinB").onclick=function(){showLock("verify",function(){try{localStorage.removeItem(PK);localStorage.removeItem(FK)}catch(e){}renderPin()})};
+$("pincancel").onclick=hideLock;
+$("pinforgot").onclick=function(){
+ var f=$("pinforgot");
+ if(!f.dataset.sure){f.dataset.sure="1";f.textContent="Сбросить PIN и стереть все данные? Нажмите ещё раз";return}
+ S={products:[],ops:[]};save();try{localStorage.removeItem(PK);localStorage.removeItem(FK)}catch(e){}hideLock();render();renderPin();
+};
+$("pinok").onclick=function(){
+ var pin=$("pin").value;
+ if(!/^\d{4,6}$/.test(pin)){lm("PIN должен состоять из 4–6 цифр.");return}
+ if(!(window.crypto&&crypto.subtle)){lm("PIN-код недоступен в этом браузере.");return}
+ if(lockMode==="setup"){
+  if(pin!==$("pin2").value){lm("PIN-коды не совпадают.");return}
+  var salt=hex(crypto.getRandomValues(new Uint8Array(16)));
+  hashPin(salt,pin).then(function(h){try{localStorage.setItem(PK,JSON.stringify({salt:salt,hash:h}));localStorage.removeItem(FK)}catch(e){}hideLock();renderPin()});
+  return;
+ }
+ var f=getFail(),now=Date.now(),p=getPin();
+ if(f.until>now){lm("Слишком много попыток. Подождите "+Math.ceil((f.until-now)/1000)+" сек.");return}
+ if(!p){hideLock();return}
+ hashPin(p.salt,pin).then(function(h){
+  if(h===p.hash){setFail({fails:0,until:0});var cb=lockCb;hideLock();if(cb)cb()}
+  else{f.fails++;if(f.fails>=5){f.until=Date.now()+30000;f.fails=0}setFail(f);lm(f.until>Date.now()?"Неверный PIN. Подождите 30 сек.":"Неверный PIN.");$("pin").value=""}
+ });
+};
+["pin","pin2"].forEach(function(i){$(i).addEventListener("keydown",function(e){if(e.key==="Enter")$("pinok").click()})});
+document.addEventListener("visibilitychange",function(){
+ if(document.hidden){hiddenAt=Date.now()}
+ else if(getPin()&&hiddenAt&&Date.now()-hiddenAt>60000&&!$("lock").classList.contains("show")){document.documentElement.classList.add("locked");showLock("unlock")}
+});
+render();renderPin();if(getPin())showLock("unlock");
 if("serviceWorker" in navigator){window.addEventListener("load",function(){navigator.serviceWorker.register("sw.js").catch(function(){})})}
 </script>
 </body>
